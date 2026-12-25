@@ -1,0 +1,59 @@
+name: Compilar InstaFocus
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extrair projeto
+        run: unzip -o InstaFocus-0.1.0.zip -d projeto
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Instalar SDK Android
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+
+      - name: Configurar assinatura
+        env:
+          SIGNING: ${{ secrets.INSTAFOCUS_SIGNING }}
+        run: |
+          python3 - <<'PY'
+          import os, json, base64
+          from pathlib import Path
+          s = json.loads(os.environ['SIGNING'])
+          p = Path(os.environ['RUNNER_TEMP']) / 'instafocus.p12'
+          p.write_bytes(base64.b64decode(s['keystore']))
+          p.chmod(0o600)
+          print('::add-mask::' + s['password'])
+          with open(os.environ['GITHUB_ENV'], 'a') as f:
+              f.write(f"INSTAFOCUS_KEYSTORE={p}\n")
+              f.write(f"INSTAFOCUS_STORE_PASSWORD={s['password']}\n")
+              f.write(f"INSTAFOCUS_KEY_PASSWORD={s['password']}\n")
+              f.write("INSTAFOCUS_KEY_ALIAS=instafocus\n")
+          PY
+
+      - name: Testar e compilar
+        working-directory: projeto
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+
+      - name: Disponibilizar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: InstaFocus-APK
+          path: projeto/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
